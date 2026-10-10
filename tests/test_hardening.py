@@ -85,10 +85,13 @@ def test_cli_version_path_doctor_logs(tmp_path: Path, capsys):
 
 def test_security_no_shell_or_remote_network():
     root = Path(__file__).resolve().parents[1] / "src" / "companion"
-    forbidden = ["shell=True", "os.system(", "urllib.request", "requests.", "socket.bind"]
+    core_forbidden = ["shell=True", "os.system(", "urllib.request", "requests.", "socket.bind"]
+    provider_forbidden = ["shell=True", "os.system(", "socket.bind"]
     hits = []
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
+        is_provider = "providers" in path.parts
+        forbidden = provider_forbidden if is_provider else core_forbidden
         for marker in forbidden:
             if marker in text:
                 hits.append(f"{path.name}:{marker}")

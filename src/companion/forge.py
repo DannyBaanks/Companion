@@ -180,6 +180,34 @@ class PlatformInfo:
         return self.os in requirements
 
 
+# ── Builtin recipes ──────────────────────────────────────────────────────────
+
+BUILTIN_RECIPES: dict[str, Recipe] = {
+    "setup-nvapi": Recipe(
+        id="setup-nvapi",
+        name="NVIDIA NIM (NVAPI) Provider",
+        description="Configure NVIDIA NIM inference for companion voice and chatter",
+        author="ISyCo",
+        license="MIT",
+        version="1.0.0",
+        platform=["any"],
+        capabilities=["chat", "status"],
+        steps=[
+            RecipeStep(
+                name="resolve-credentials",
+                action="configure",
+                description="Check for NVAPI key in environment or ~/.config/isycode/NVAPI.txt",
+            ),
+            RecipeStep(
+                name="verify-endpoint",
+                action="verify",
+                description="Verify connection to https://integrate.api.nvidia.com/v1",
+            ),
+        ],
+    ),
+}
+
+
 # ── Recipe store ─────────────────────────────────────────────────────────────
 
 class RecipeStore:
@@ -195,26 +223,31 @@ class RecipeStore:
         path.write_text(json.dumps(recipe.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
         return path
 
-    def load(self, recipe_id: str) -> Recipe | None:
+    def load(self, recipe_id: str, *, fallback_builtin: bool = True) -> Recipe | None:
         path = self.recipes_dir / f"{recipe_id}.json"
-        if not path.exists():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return Recipe.from_dict(data)
-        except (json.JSONDecodeError, OSError):
-            return None
-
-    def list_recipes(self) -> list[Recipe]:
-        if not self.recipes_dir.is_dir():
-            return []
-        recipes: list[Recipe] = []
-        for p in sorted(self.recipes_dir.glob("*.json")):
+        if path.exists():
             try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-                recipes.append(Recipe.from_dict(data))
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return Recipe.from_dict(data)
             except (json.JSONDecodeError, OSError):
-                continue
+                pass
+        if fallback_builtin and recipe_id in BUILTIN_RECIPES:
+            return BUILTIN_RECIPES[recipe_id]
+        return None
+
+    def list_recipes(self, *, include_builtins: bool = False) -> list[Recipe]:
+        recipes: list[Recipe] = []
+        if self.recipes_dir.is_dir():
+            for p in sorted(self.recipes_dir.glob("*.json")):
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    recipes.append(Recipe.from_dict(data))
+                except (json.JSONDecodeError, OSError):
+                    continue
+        if include_builtins:
+            for b_id, b_recipe in sorted(BUILTIN_RECIPES.items()):
+                if not any(r.id == b_id for r in recipes):
+                    recipes.append(b_recipe)
         return recipes
 
     def remove(self, recipe_id: str) -> bool:

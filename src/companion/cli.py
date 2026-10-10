@@ -84,6 +84,34 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("path", help="show resolved data dir and config discovery")
     doctor_cmd = sub.add_parser("doctor", help="run local diagnostics")
     doctor_cmd.add_argument("--json", action="store_true", help="print full JSON report")
+    doctor_cmd.add_argument("--extensions", action="store_true", help="include AI provider and sandbox diagnostic checks")
+    voice_cmd = sub.add_parser("voice", help="ask companion a question using an AI provider (NVAPI, GUS local, etc.)")
+    voice_cmd.add_argument("prompt", help="message or question for the pet")
+    voice_cmd.add_argument("--provider", default="nvidia", help="provider name (default: nvidia; options: nvidia, gus-local, ollama, openai)")
+    voice_cmd.add_argument("--model", default=None, help="override default model")
+    voice_cmd.add_argument("--dry-run", action="store_true", help="simulate without model call")
+    voice_cmd.add_argument("--no-event", action="store_true", help="do not write events to inbox.jsonl")
+    sandbox_cmd = sub.add_parser("sandbox", help="operate within the bounded workspace sandbox")
+    sandbox_sub = sandbox_cmd.add_subparsers(dest="sandbox_command", required=True)
+    sandbox_sub.add_parser("init", help="ensure sandbox directory exists")
+    sb_list = sandbox_sub.add_parser("list", help="list files inside sandbox")
+    sb_list.add_argument("path", nargs="?", default="", help="relative path inside sandbox")
+    sb_read = sandbox_sub.add_parser("read", help="read a file from sandbox")
+    sb_read.add_argument("path", help="relative path inside sandbox")
+    sb_write = sandbox_sub.add_parser("write", help="write text to a file in sandbox")
+    sb_write.add_argument("path", help="relative path inside sandbox")
+    sb_write.add_argument("content", help="text content")
+    sb_delete = sandbox_sub.add_parser("delete", help="delete a file from sandbox")
+    sb_delete.add_argument("path", help="relative path inside sandbox")
+    sb_search = sandbox_sub.add_parser("search", help="search for text across files in sandbox")
+    sb_search.add_argument("query", help="search string")
+    forge_cmd = sub.add_parser("forge", help="guided onboarding and declarative recipes")
+    forge_sub = forge_cmd.add_subparsers(dest="forge_command", required=True)
+    forge_sub.add_parser("list", help="list available recipes")
+    f_show = forge_sub.add_parser("show", help="show recipe details")
+    f_show.add_argument("id", help="recipe ID")
+    f_propose = forge_sub.add_parser("propose", help="propose execution steps")
+    f_propose.add_argument("id", help="recipe ID")
     logs_cmd = sub.add_parser("logs", help="show recent structured log lines")
     logs_cmd.add_argument("--tail", type=int, default=20)
     gui = sub.add_parser("gui")
@@ -294,7 +322,11 @@ def main(argv: list[str] | None = None) -> int:
         }, ensure_ascii=True))
         return 0
     if args.command == "doctor":
-        report = run_checks(root, companion_id=args.companion_id)
+        report = run_checks(
+            root,
+            companion_id=args.companion_id,
+            include_extensions=getattr(args, "extensions", False),
+        )
         if args.json:
             print(json.dumps(report, ensure_ascii=True, indent=2))
         else:
@@ -305,6 +337,76 @@ def main(argv: list[str] | None = None) -> int:
             if report["ok"]:
                 print(f"root={report['root']} platform={report['platform']} python={report['python']}")
         return 0 if report["ok"] else 1
+    if args.command == "voice":
+        from .adapters.voice import ask_companion
+        try:
+            reply = ask_companion(
+                args.prompt,
+                root,
+                provider_name=args.provider,
+                model=args.model,
+                companion_id=args.companion_id,
+                dry_run=args.dry_run,
+                emit_events=not args.no_event,
+            )
+            print(reply)
+            return 0
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    if args.command == "sandbox":
+        from .sandbox import CompanionSandbox, SandboxError, SandboxSecurityError
+        sb = CompanionSandbox(root / "sandbox", companion_inbox=root / "inbox.jsonl")
+        try:
+            if args.sandbox_command == "init":
+                print(json.dumps({"status": "ready", "path": str(sb.root)}, ensure_ascii=True))
+                return 0
+            if args.sandbox_command == "list":
+                entries = sb.list_files(args.path)
+                print(json.dumps([e.__dict__ for e in entries], ensure_ascii=True))
+                return 0
+            if args.sandbox_command == "read":
+                content = sb.read_text(args.path)
+                print(content, end="")
+                return 0
+            if args.sandbox_command == "write":
+                p = sb.write_text(args.path, args.content)
+                print(json.dumps({"status": "written", "file": str(p.name)}, ensure_ascii=True))
+                return 0
+            if args.sandbox_command == "delete":
+                deleted = sb.delete_file(args.path)
+                print(json.dumps({"deleted": deleted}, ensure_ascii=True))
+                return 0
+            if args.sandbox_command == "search":
+                results = sb.search_text(args.query)
+                print(json.dumps(results, ensure_ascii=True))
+                return 0
+        except (SandboxError, SandboxSecurityError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    if args.command == "forge":
+        from .forge import RecipeStore, Forge
+        store = RecipeStore(root)
+        if args.forge_command == "list":
+            recipes = store.list_recipes(include_builtins=True)
+            print(json.dumps([{"id": r.id, "name": r.name, "description": r.description} for r in recipes], indent=2, ensure_ascii=True))
+            return 0
+        if args.forge_command == "show":
+            recipe = store.load(args.id)
+            if not recipe:
+                print(f"error: recipe not found: {args.id}", file=sys.stderr)
+                return 2
+            print(json.dumps(recipe.to_dict(), indent=2, ensure_ascii=True))
+            return 0
+        if args.forge_command == "propose":
+            recipe = store.load(args.id)
+            if not recipe:
+                print(f"error: recipe not found: {args.id}", file=sys.stderr)
+                return 2
+            forge = Forge(root)
+            proposal = forge.propose(recipe)
+            print(json.dumps(proposal, indent=2, ensure_ascii=True))
+            return 0
     if args.command == "logs":
         for record in read_tail(root, limit=args.tail):
             print(json.dumps(record, ensure_ascii=True))

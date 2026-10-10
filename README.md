@@ -186,7 +186,20 @@ packs, Hub y solución de problemas.
 ```bash
 # Revisar el estado y el diagnóstico
 companion --root .companion status
-companion --root .companion doctor --json
+companion --root .companion doctor --extensions --json
+
+# Hablarle a la mascota mediante proveedores de IA (NVIDIA NIM / NVAPI, Ollama, etc.)
+companion --root .companion voice "Hola Malbolgato"
+companion --root .companion voice "Ping" --provider ollama
+
+# Usar el sandbox acotado de la mascota
+companion --root .companion sandbox init
+companion --root .companion sandbox write notas.txt "Proyecto secreto"
+companion --root .companion sandbox list
+
+# Recetas declarativas de incorporación (Forge)
+companion --root .companion forge list
+companion --root .companion forge propose setup-nvapi
 
 # Consultar logs recientes
 companion --root .companion logs --tail 20

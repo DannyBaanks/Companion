@@ -296,3 +296,53 @@ El Hub no pinta una mascota como `running` solamente porque se pulsó un botón.
 Los temas disponibles son `dark`, `light` y `soft-neon`. En Linux, una sesión
 gráfica sin compositor puede mostrar transparencias de forma distinta; el
 runtime y el fallback de texto siguen funcionando.
+
+## Proveedores de IA (NVAPIs, Ollama, OpenAI) y el Sandbox
+
+La mascota puede dialogar contigo mediante modelos de lenguaje locales o APIs
+compatibles sin perder su seguridad.
+
+### La regla de oro de la voz
+**El motor decide y el modelo solo habla.** El proveedor de IA únicamente llena
+la burbuja de diálogo (`say`) o sugiere un estado (`thinking` -> `say` -> `idle`).
+Nunca puede ejecutar comandos de terminal ni tomar el control de tu sistema.
+
+### Hablarle a la mascota
+Si tienes configurada tu clave en `~/.config/isycode/NVAPI.txt`, `NVAPI.txt` o
+la variable `NVIDIA_NIM_API_KEY`:
+
+```bash
+companion --root .companion voice "Hola Malbolgato, ¿qué estás haciendo?"
+```
+
+Para usar un servidor local como Ollama:
+
+```bash
+companion --root .companion voice "Hola" --provider ollama
+```
+
+### El Sandbox de la mascota
+El sandbox es un espacio de trabajo confinado en `.companion/sandbox/`:
+- Todas las operaciones quedan estrictamente encerradas dentro de la carpeta.
+- Los intentos de escape (`../`) son rechazados de inmediato.
+- Cero ejecución de comandos de terminal.
+
+```bash
+# Inicializar el sandbox
+companion --root .companion sandbox init
+
+# Escribir y leer archivos de forma segura
+companion --root .companion sandbox write notas.txt "Proyecto de hoy"
+companion --root .companion sandbox list
+companion --root .companion sandbox read notas.txt
+```
+
+### Recetas de Forge y Diagnóstico
+```bash
+# Ver recetas declarativas disponibles
+companion --root .companion forge list
+companion --root .companion forge propose setup-nvapi
+
+# Diagnosticar estado de proveedores y sandbox
+companion --root .companion doctor --extensions
+```

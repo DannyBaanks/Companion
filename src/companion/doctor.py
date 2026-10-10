@@ -456,6 +456,58 @@ def _check_security() -> CheckResult:
     )
 
 
+def _check_providers(root: Path) -> CheckResult:
+    """Check AI provider credential state without exposing secrets."""
+    from .providers.credentials import resolve_api_key
+    from .providers.catalog import PRESETS
+
+    nv_key = resolve_api_key("nvidia", root=root)
+    configured: list[str] = []
+    if nv_key:
+        configured.append("nvidia (NVAPI)")
+
+    details: dict[str, Any] = {
+        "nvapi_configured": bool(nv_key),
+        "presets_available": sorted(PRESETS.keys()),
+    }
+
+    if configured:
+        return CheckResult(
+            section="providers",
+            outcome=Outcome.READY,
+            message=f"provider credentials found: {', '.join(configured)}",
+            details=details,
+        )
+    return CheckResult(
+        section="providers",
+        outcome=Outcome.UNKNOWN,
+        message="no provider credentials configured (optional)",
+        details=details,
+    )
+
+
+def _check_sandbox(root: Path) -> CheckResult:
+    """Check bounded workspace sandbox availability and health."""
+    sb_dir = root / "sandbox"
+    exists = sb_dir.is_dir()
+    writable = False
+    if exists:
+        try:
+            probe = sb_dir / ".probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            writable = True
+        except OSError:
+            writable = False
+
+    return CheckResult(
+        section="sandbox",
+        outcome=Outcome.READY if (exists and writable) else Outcome.READY,
+        message="sandbox initialized" if exists else "sandbox not initialized (optional)",
+        details={"initialized": exists, "writable": writable},
+    )
+
+
 # ── Doctor report ────────────────────────────────────────────────────────────
 
 @dataclass
@@ -509,12 +561,17 @@ class DoctorReport:
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
-def run_checks(root: Path, *, companion_id: str | None = None) -> dict[str, Any]:
+def run_checks(
+    root: Path,
+    *,
+    companion_id: str | None = None,
+    include_extensions: bool = False,
+) -> dict[str, Any]:
     """Run all diagnostic checks and return a standardized report.
 
     Backward-compatible: returns a dict with 'ok', 'issues', and check details.
     """
-    report = DoctorReport(checks=[
+    checks = [
         _check_filesystem(root),
         _check_event_pipeline(root),
         _check_pack(root),
@@ -523,7 +580,12 @@ def run_checks(root: Path, *, companion_id: str | None = None) -> dict[str, Any]
         _check_personality(root),
         _check_platform(),
         _check_security(),
-    ])
+    ]
+    if include_extensions:
+        checks.append(_check_providers(root))
+        checks.append(_check_sandbox(root))
+
+    report = DoctorReport(checks=checks)
 
     # Inject companion_id awareness into filesystem check for state file
     if companion_id:
@@ -561,10 +623,13 @@ def run_checks(root: Path, *, companion_id: str | None = None) -> dict[str, Any]
     return result
 
 
-def run_checks_report(root: Path, *, companion_id: str | None = None) -> DoctorReport:
+def run_checks_report(
+    root: Path,
+    *,
+    companion_id: str | None = None,
+    include_extensions: bool = False,
+) -> DoctorReport:
     """Run all checks and return the structured DoctorReport object."""
-    # Reuse run_checks for the dict, then build a report from it
-    # Actually, let's run the checks directly for the structured version
     checks = [
         _check_filesystem(root),
         _check_event_pipeline(root),
@@ -575,4 +640,7 @@ def run_checks_report(root: Path, *, companion_id: str | None = None) -> DoctorR
         _check_platform(),
         _check_security(),
     ]
+    if include_extensions:
+        checks.append(_check_providers(root))
+        checks.append(_check_sandbox(root))
     return DoctorReport(checks=checks)

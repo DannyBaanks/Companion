@@ -52,28 +52,34 @@ def test_hook_output_is_valid_jsonl_per_line(tmp_path: Path):
 def test_websocket_rejects_non_loopback(tmp_path: Path):
     from companion.adapters.websocket import serve
     import pytest
+    import asyncio
 
-    with pytest.raises(ValueError, match="loopback"):
-        import asyncio
-        asyncio.get_event_loop().run_until_complete(serve(tmp_path / "inbox.jsonl", host="0.0.0.0", port=9999))
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="loopback"):
+            loop.run_until_complete(serve(tmp_path / "inbox.jsonl", host="0.0.0.0", port=9999))
+    finally:
+        loop.close()
 
 
 def test_websocket_requires_websockets_package(tmp_path: Path):
     import importlib
     import sys
-    from unittest.mock import MagicMock
     from companion.adapters import websocket as ws_mod
     import pytest
+    import asyncio
 
-    original = ws_mod.__dict__.copy()
     saved = sys.modules.pop("websockets", None)
     try:
-        sys.modules["websockets"] = MagicMock()
+        sys.modules["websockets"] = None  # Force ImportError on import
         importlib.reload(ws_mod)
 
-        import asyncio
-        with pytest.raises(RuntimeError, match="websocket"):
-            asyncio.get_event_loop().run_until_complete(ws_mod.serve(tmp_path / "inbox.jsonl"))
+        loop = asyncio.new_event_loop()
+        try:
+            with pytest.raises(RuntimeError, match="WebSocket support requires"):
+                loop.run_until_complete(ws_mod.serve(tmp_path / "inbox.jsonl"))
+        finally:
+            loop.close()
     finally:
         if saved:
             sys.modules["websockets"] = saved
